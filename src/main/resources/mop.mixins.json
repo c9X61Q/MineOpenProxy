@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "io.mop.hooks",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["ServerEditor", "JoinRoute", "StatusRoute", "SocketRoute"],
+  "injectors": {"defaultRequire": 1}
+}

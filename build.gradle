@@ -1,0 +1,28 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
+}
+
+group = 'io.mop'
+version = '1.0.0'
+repositories { mavenCentral() }
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+
+dependencies {
+    minecraft 'com.mojang:minecraft:26.3'
+    implementation 'net.fabricmc:fabric-loader:0.20.1'
+    implementation 'net.fabricmc.fabric-api:fabric-api:0.170.0+26.3'
+    ['org.snakeyaml:snakeyaml-engine:2.10', 'io.netty:netty-handler-proxy:4.2.16.Final',
+     'io.netty:netty-codec-socks:4.2.16.Final'].each { lib ->
+        implementation lib
+        include(lib) { transitive = false }
+    }
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.14.5'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.14.5'
+}
+test { useJUnitPlatform() }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+jar {
+    from(files('LICENSE', 'THIRD_PARTY_NOTICES.md')) { into 'META-INF' }
+    from('licenses') { into 'META-INF/licenses' }
+}

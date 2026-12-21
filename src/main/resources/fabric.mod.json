@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "mineopenproxy",
+  "name": "MineOpenProxy",
+  "version": "1.0.0",
+  "license": "LicenseRef-MITNC-1.0",
+  "contact": {"sources": "https://github.com/c9X61Q/MineOpenProxy", "issues": "https://github.com/c9X61Q/MineOpenProxy/issues"},
+  "environment": "client",
+  "description": "为每个多人服务器独立选择 mihomo 节点",
+  "entrypoints": {"client": ["io.mop.MineOpenProxy"]},
+  "mixins": ["mop.mixins.json"],
+  "depends": {"minecraft": "26.3", "java": ">=25", "fabricloader": ">=0.20.1", "fabric-api": "*"}
+}
