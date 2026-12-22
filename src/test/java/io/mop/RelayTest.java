@@ -44,12 +44,14 @@ class RelayTest {
                 } catch (IOException e) { throw new UncheckedIOException(e); }
             });
             var lib = new Library(dir);
-            lib.read(new ByteArrayInputStream(LibraryTest.YAML.replace("8888", "" + upstream.getLocalPort()).getBytes()));
-            lib.bind("test", "东京,1");
+            Path file = Files.writeString(dir.resolve("relay.yml"),
+                    LibraryTest.YAML.replace("8888", "" + upstream.getLocalPort()));
+            var source = lib.add(file.toString());
+            lib.bind("test", new Library.NodeId(source.id(), "东京,1"));
             var group = new NioEventLoopGroup(1);
             try {
                 var channel = new Bootstrap().group(group).channel(NioSocketChannel.class)
-                        .handler(pool.wrap(lib.lookup("test"), new ChannelInboundHandlerAdapter()))
+                        .handler(pool.wrap(lib.route("test").node(), new ChannelInboundHandlerAdapter()))
                         .connect("192.0.2.9", 25565).sync().channel();
                 channel.writeAndFlush(Unpooled.buffer().writeInt(987654)).sync();
                 assertEquals(987654, result.get(10, TimeUnit.SECONDS));

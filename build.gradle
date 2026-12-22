@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'io.mop'
-version = '1.0.0'
+version = '1.1.0'
 repositories { mavenCentral() }
 java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
 
@@ -21,6 +21,11 @@ dependencies {
 }
 test { useJUnitPlatform() }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+processResources {
+    inputs.property('version', project.version)
+    filesMatching('fabric.mod.json') { expand(version: project.version) }
+}
 
 jar {
     from(files('LICENSE', 'THIRD_PARTY_NOTICES.md')) { into 'META-INF' }

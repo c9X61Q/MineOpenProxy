@@ -14,6 +14,7 @@ public final class MineOpenProxy implements ClientModInitializer {
     static Library library;
     static CoreInstaller installer;
     private static CorePool pool;
+    static CoreProbe probe;
     private static final ScopedValue<JsonObject> ROUTE = ScopedValue.newInstance();
 
     @Override public void onInitializeClient() {
@@ -21,7 +22,11 @@ public final class MineOpenProxy implements ClientModInitializer {
         try { library = new Library(home); installer = new CoreInstaller(home); }
         catch (Exception e) { throw new IllegalStateException("无法读取 " + home.resolve("library.json"), e); }
         pool = new CorePool(home, installer.binary.toString());
-        Runtime.getRuntime().addShutdownHook(new Thread(pool::close));
+        probe = new CoreProbe(home, installer.binary.toString());
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            probe.close();
+            pool.close();
+        }));
     }
 
     static String key(ServerAddress address) {
@@ -31,14 +36,15 @@ public final class MineOpenProxy implements ClientModInitializer {
     }
 
     public static boolean assigned(ServerAddress address) {
-        return library.selected(key(address)) != null;
+        return library.route(key(address)) != null;
     }
 
     public static <T> T route(ServerAddress address, Supplier<T> connect) {
-        JsonObject node = library.lookup(key(address));
-        if (node == null) return connect.get();
+        Library.Route route = library.route(key(address));
+        if (route == null) return connect.get();
+        if (route.node() == null) throw new IllegalStateException("绑定的代理节点已不可用，请重新选择");
         if (!installer.ready()) throw new IllegalStateException("请先在服务器代理设置中安装 mihomo 核心");
-        return ScopedValue.where(ROUTE, node).call(connect::get);
+        return ScopedValue.where(ROUTE, route.node()).call(connect::get);
     }
 
     public static boolean routing() { return ROUTE.isBound(); }

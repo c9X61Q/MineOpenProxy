@@ -73,7 +73,7 @@ final class CorePool implements AutoCloseable {
         }
     }
 
-    private static void cleanup(Path dir) {
+    static void cleanup(Path dir) {
         try (var paths = Files.walk(dir)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
         } catch (IOException ignored) {}

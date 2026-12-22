@@ -1,30 +1,43 @@
 package io.mop;
 
+import com.google.gson.JsonObject;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
-import net.minecraft.network.chat.*;
-import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.network.chat.Component;
+
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.Future;
 
 public final class ProxyScreen extends Screen {
+    private static final Tooltip PROBE_TOOLTIP = Tooltip.create(Component.literal(
+            "通过该代理访问 https://www.gstatic.com/generate_204，显示 HTTP 请求耗时"));
     private final Screen parent;
     private final String key;
-    private final List<Button> rows = new ArrayList<>();
-    private EditBox source, search;
-    private Button prev, next, apply, load;
-    private String choice, message = "拖入 YAML 文件或粘贴订阅链接，同名节点会更新";
-    private int page, pages, base;
-    private boolean busy;
+    private final Library library = MineOpenProxy.library;
+    private final List<Row> rows = new ArrayList<>();
+    private final Map<Library.NodeId, Future<?>> pending = new HashMap<>();
+    private final Map<Library.NodeId, Measurement> results = new HashMap<>();
+    private List<Library.NodeInfo> catalogue = List.of(), visible = List.of();
+    private EditBox search;
+    private Button prev, next, apply, testPage;
+    private Library.NodeId choice;
+    private String message = "";
+    private int page, pages, base, generation;
+    private long revision;
+
+    private record Row(Button node, Button test) {}
+    private record Measurement(JsonObject settings, OptionalInt delay) {}
 
     public ProxyScreen(Screen parent, String address) {
         super(Component.literal("服务器代理"));
         this.parent = parent;
         key = ServerAddress.isValidAddress(address) && !address.isBlank()
                 ? MineOpenProxy.key(ServerAddress.parseString(address)) : null;
-        if (key != null) choice = MineOpenProxy.library.selected(key);
+        Library.Route route = key == null ? null : library.route(key);
+        if (route != null) choice = route.id();
     }
 
     private Button button(int x, int y, int w, String label, Runnable action) {
@@ -32,98 +45,113 @@ public final class ProxyScreen extends Screen {
                 .bounds(width / 2 - 144 + x, base + y, w, 20).build());
     }
 
-    private EditBox field(int y, String hint) {
-        var box = new EditBox(font, width / 2 - 144, base + y, 209, 20, Component.literal(hint));
-        box.setMaxLength(8192);
-        box.setHint(Component.literal(hint));
-        return addRenderableWidget(box);
-    }
-
     @Override protected void init() {
-        String input = source == null ? "" : source.getValue();
         String query = search == null ? "" : search.getValue();
-        int count = Math.clamp((height - 161) / 22, 2, 10);
-        base = Math.max(0, (height - 161 - 22 * count) / 2);
-        source = field(30, "本地文件路径 / 订阅 URL");
-        source.addFormatter((s, i) -> FormattedCharSequence.forward(
-                source.getValue().startsWith("http") ? "*".repeat(s.length()) : s, Style.EMPTY));
-        source.setValue(input);
-        load = button(213, 30, 75, "导入", () -> importSource(source.getValue().strip()));
-        load.active = !busy;
-        search = field(67, "搜索节点");
+        int count = Math.clamp((height - 144) / 22, 1, 10);
+        base = Math.max(0, (height - 144 - 22 * count) / 2);
+        button(0, 29, 130, "管理订阅 / 文件", () -> minecraft.gui.setScreen(new SourceScreen(this)));
+        testPage = button(134, 29, 75, "测本页", () -> measure(visible));
+        testPage.setTooltip(PROBE_TOOLTIP);
+        button(213, 29, 75, "恢复直连", () -> { choice = null; refresh(); });
+        Component hint = Component.literal("搜索节点或来源");
+        search = addRenderableWidget(new EditBox(font, width / 2 - 144, base + 53, 288, 20, hint));
+        search.setHint(hint);
+        search.setMaxLength(120);
         search.setValue(query);
-        button(213, 67, 75, "恢复直连", () -> { choice = null; refresh(); });
         rows.clear();
         for (int i = 0; i < count; i++) {
             int slot = i;
-            rows.add(button(0, 91 + 22 * i, 288, "", () -> {
-                choice = filtered().get(page * rows.size() + slot);
+            Button node = button(0, 77 + 22 * i, 218, "", () -> {
+                choice = visible.get(slot).id();
                 refresh();
-            }));
+            });
+            Button test = button(222, 77 + 22 * i, 66, "", () -> measure(List.of(visible.get(slot))));
+            test.setTooltip(PROBE_TOOLTIP);
+            rows.add(new Row(node, test));
         }
-        int y = 92 + count * 22;
+        int y = 78 + count * 22;
         prev = button(0, y, 52, "<", () -> { page--; refresh(); });
         next = button(236, y, 52, ">", () -> { page++; refresh(); });
-        button(0, y + 42, 140, "取消", this::onClose);
-        apply = button(148, y + 42, 140, "保存到此地址", () -> {
+        button(0, y + 44, 140, "取消", this::onClose);
+        apply = button(148, y + 44, 140, "保存到此地址", () -> {
             try {
-                MineOpenProxy.library.bind(key, choice);
+                library.bind(key, choice);
                 onClose();
-            } catch (Exception ex) { message = "无法保存，请检查配置目录权限"; }
+            } catch (Exception ex) { message = "无法保存，请检查配置目录权限和节点"; }
         });
         search.setResponder(s -> { page = 0; refresh(); });
+        updateCatalogue();
+    }
+
+    private void updateCatalogue() {
+        revision = library.revision();
+        catalogue = library.nodes();
+        results.entrySet().removeIf(e -> !e.getValue().settings.equals(library.node(e.getKey())));
         refresh();
     }
 
-    private List<String> filtered() {
-        String query = search.getValue().strip().toLowerCase(Locale.ROOT);
-        return MineOpenProxy.library.names().stream()
-                .filter(n -> n.toLowerCase(Locale.ROOT).contains(query)).toList();
+    @Override public void tick() {
+        if (revision != library.revision()) updateCatalogue();
     }
 
     private void refresh() {
-        var names = filtered();
-        pages = Math.max(1, Math.ceilDiv(names.size(), rows.size()));
+        String query = search.getValue().strip().toLowerCase(Locale.ROOT);
+        var nodes = catalogue.stream().filter(n -> n.id().name().toLowerCase(Locale.ROOT).contains(query)
+                || n.sourceLabel().toLowerCase(Locale.ROOT).contains(query)).toList();
+        pages = Math.max(1, Math.ceilDiv(nodes.size(), rows.size()));
         page = Math.clamp(page, 0, pages - 1);
+        int start = page * rows.size();
+        visible = nodes.subList(start, Math.min(start + rows.size(), nodes.size()));
         prev.active = page > 0;
         next.active = page + 1 < pages;
-        apply.active = key != null && !busy;
+        apply.active = key != null && (choice == null || library.node(choice) != null);
+        testPage.active = pending.isEmpty() && !visible.isEmpty();
         for (int i = 0; i < rows.size(); i++) {
-            int index = page * rows.size() + i;
-            Button row = rows.get(i);
-            row.visible = index < names.size();
-            if (row.visible) {
-                String name = names.get(index);
-                row.setMessage(Component.literal((name.equals(choice) ? "✓  " : "") + name));
-            }
+            Row row = rows.get(i);
+            row.node.visible = row.test.visible = i < visible.size();
+            if (!row.node.visible) continue;
+            Library.NodeInfo node = visible.get(i);
+            String name = (node.id().equals(choice) ? "✓  " : "") + node.id().name();
+            String source = font.plainSubstrByWidth(node.sourceLabel(), 80);
+            String label = font.plainSubstrByWidth(name, 196 - font.width(source)) + " · " + source;
+            row.node.setMessage(Component.literal(label));
+            row.node.setTooltip(Tooltip.create(Component.literal(node.id().name() + " · " + node.sourceLabel())));
+            var measured = results.get(node.id());
+            String latency = "测速";
+            if (pending.containsKey(node.id())) latency = "测速中…";
+            else if (measured != null) latency = measured.delay.isPresent() ? measured.delay.getAsInt() + " ms" : "失败";
+            row.test.setMessage(Component.literal(latency));
+            row.test.active = pending.isEmpty();
         }
     }
 
-    @Override public void onFilesDrop(List<Path> paths) {
-        if (paths.size() == 1 && !busy) importSource(paths.getFirst().toString());
+    private void measure(List<Library.NodeInfo> nodes) {
+        if (nodes.isEmpty() || !pending.isEmpty()) return;
+        if (!MineOpenProxy.installer.ready()) {
+            message = "请重新打开代理设置并安装 mihomo 核心";
+            return;
+        }
+        message = "";
+        int run = ++generation;
+        for (Library.NodeInfo node : nodes) {
+            Library.NodeId id = node.id();
+            JsonObject settings = library.node(id);
+            if (settings == null) continue;
+            Future<?> test = MineOpenProxy.probe.submit(settings, delay -> minecraft.execute(() -> {
+                if (run != generation) return;
+                pending.remove(id);
+                if (settings.equals(library.node(id))) results.put(id, new Measurement(settings, delay));
+                refresh();
+            }));
+            pending.put(id, test);
+        }
+        refresh();
     }
 
-    private void importSource(String input) {
-        if (input.isBlank() || busy) return;
-        busy = true;
-        load.active = apply.active = false;
-        message = "正在读取节点…";
-        Thread.startVirtualThread(() -> {
-            String result;
-            try { result = "已导入 " + MineOpenProxy.library.load(input) + " 个节点"; }
-            catch (IllegalArgumentException e) { result = "请检查 YAML，需包含可用的 proxies 节点"; }
-            catch (Exception e) { result = "导入失败，请检查路径、订阅或 YAML 格式"; }
-            String status = result;
-            minecraft.execute(() -> {
-                busy = false;
-                load.active = true;
-                message = status;
-                source.setValue("");
-                search.setValue("");
-                page = 0;
-                refresh();
-            });
-        });
+    @Override public void onFilesDrop(List<Path> paths) {
+        var sources = new SourceScreen(this);
+        minecraft.gui.setScreen(sources);
+        sources.onFilesDrop(paths);
     }
 
     private void label(GuiGraphicsExtractor g, String text, int y, int color) {
@@ -134,11 +162,20 @@ public final class ProxyScreen extends Screen {
         super.extractRenderState(g, x, y, delta);
         label(g, "服务器代理", 2, 0xffffffff);
         label(g, key == null ? "请先返回填写服务器地址" : key, 16, 0xffaaaaaa);
-        label(g, message, 54, 0xffffdd88);
-        int footer = 92 + 22 * rows.size();
-        if (!rows.getFirst().visible) label(g, "没有匹配的节点", 100, 0xffaaaaaa);
-        label(g, page + 1 + " / " + pages, footer + 6, 0xffffffff);
-        label(g, "当前选择  " + (choice == null ? "直连" : choice), footer + 27, 0xff88eecc);
+        int footer = 78 + 22 * rows.size();
+        if (visible.isEmpty()) label(g, "没有匹配的节点", 82, 0xffaaaaaa);
+        label(g, pending.isEmpty() ? (page + 1) + " / " + pages : "待完成 " + pending.size() + " 项",
+                footer + 6, 0xffffffff);
+        String selection = "当前选择  " + (choice == null ? "直连" : choice.name());
+        if (choice != null && library.node(choice) == null) selection = "节点不可用，请重新选择  " + choice.name();
+        label(g, message.isEmpty() ? selection : message, footer + 27, 0xffffdd88);
+    }
+
+    @Override public void removed() {
+        generation++;
+        pending.values().forEach(test -> test.cancel(true));
+        pending.clear();
+        super.removed();
     }
 
     @Override public void onClose() { minecraft.gui.setScreen(parent); }

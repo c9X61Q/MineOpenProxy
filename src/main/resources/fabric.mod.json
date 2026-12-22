@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "mineopenproxy",
   "name": "MineOpenProxy",
-  "version": "1.0.0",
+  "version": "${version}",
   "license": "LicenseRef-MITNC-1.0",
   "contact": {"sources": "https://github.com/c9X61Q/MineOpenProxy", "issues": "https://github.com/c9X61Q/MineOpenProxy/issues"},
   "environment": "client",
